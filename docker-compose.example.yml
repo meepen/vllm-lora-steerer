@@ -1,0 +1,30 @@
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    shm_size: 16gb
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/models
+      - ./vllm_steering_ext.py:/opt/steering/vllm_steering_ext.py:ro
+      - ./vllm_steering_middleware.py:/opt/steering/vllm_steering_middleware.py:ro
+    environment:
+      - VLLM_ALLOW_RUNTIME_LORA_UPDATING=True
+      - PYTHONPATH=/opt/steering
+      - LORA_ROOT=/models/steering-loras
+      - MAX_LORAS=4
+    command:
+      - /models/your-model
+      - --served-model-name
+      - my-model
+      - --port
+      - "8000"
+      - --enable-lora
+      - --max-loras
+      - "4"
+      - --max-lora-rank
+      - "8"
+      - --worker-extension-cls
+      - vllm_steering_ext.SteeringWorkerExtension
+      - --middleware
+      - vllm_steering_middleware.SteeringMiddleware

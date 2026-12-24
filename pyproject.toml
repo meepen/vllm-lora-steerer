@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vllm-lora-steerer"
+version = "1.0.0"
+description = "Inline activation-steering LoRA plugin for vLLM — pass a steering string on /v1/chat/completions to compile, cache, and LRU-load a rank-8 LoRA on the fly"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27.0",
+]
+
+[tool.setuptools]
+py-modules = ["vllm_steering_ext", "vllm_steering_middleware"]
