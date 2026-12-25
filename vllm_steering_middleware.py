@@ -24,8 +24,10 @@ Structured object form (with optional custom baseline and negative steering):
       }
     }
 
-`GET /v1/models` advertises `X-Steering-Supported: 1` so clients can auto-detect
-plugin availability without any non-standard endpoints.
+`GET /v1/models` annotates each model object with standard OpenAI-compatible
+`supported_parameters` (`steering`, `steering_alpha`, `steering_baseline`,
+`steering_negative`, `steering_negative_weight`) and `capabilities: {"steering": true}`
+so clients can auto-detect plugin availability from the standard `/v1/models` JSON.
 
 Usage:
     vllm serve <model> \\
@@ -365,17 +367,55 @@ class SteeringMiddleware:
         path: str = scope.get("path", "")
         method: str = scope.get("method", "")
 
-        # Advertise inline steering capability on standard OpenAI GET /v1/models
+        # Advertise inline steering capability on standard OpenAI GET /v1/models JSON
         if method == "GET" and path == "/v1/models":
-            async def _send_models_headers(message: dict[str, Any]) -> None:
-                if message.get("type") == "http.response.start":
-                    headers = list(message.get("headers", []))
-                    headers.append((b"x-steering-supported", b"1"))
-                    headers.append((b"access-control-expose-headers", b"x-steering-supported, x-steering-lora, x-steering-cache"))
-                    message = {**message, "headers": headers}
-                await send(message)
+            start_msg: dict[str, Any] | None = None
+            body_chunks: list[bytes] = []
 
-            await self.vllm_app(scope, receive, _send_models_headers)
+            async def _capture_models(message: dict[str, Any]) -> None:
+                nonlocal start_msg
+                if message.get("type") == "http.response.start":
+                    start_msg = message
+                elif message.get("type") == "http.response.body":
+                    body_chunks.append(message.get("body", b""))
+
+            await self.vllm_app(scope, receive, _capture_models)
+            raw_body = b"".join(body_chunks)
+            if start_msg and start_msg.get("status") == 200:
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    steering_params = [
+                        "steering",
+                        "steering_alpha",
+                        "steering_baseline",
+                        "steering_negative",
+                        "steering_negative_weight",
+                    ]
+                    for entry in payload.get("data", []):
+                        if not isinstance(entry, dict):
+                            continue
+                        existing_params = entry.get("supported_parameters")
+                        params = list(existing_params) if isinstance(existing_params, list) else []
+                        for p in steering_params:
+                            if p not in params:
+                                params.append(p)
+                        entry["supported_parameters"] = params
+                        caps = entry.get("capabilities")
+                        if not isinstance(caps, dict):
+                            caps = {}
+                        caps["steering"] = True
+                        entry["capabilities"] = caps
+                    raw_body = json.dumps(payload).encode("utf-8")
+                    headers = [
+                        (k, v) for k, v in start_msg.get("headers", []) if k.lower() != b"content-length"
+                    ]
+                    headers.append((b"content-length", str(len(raw_body)).encode("ascii")))
+                    start_msg = {**start_msg, "headers": headers}
+                except Exception:
+                    pass
+            if start_msg is not None:
+                await send(start_msg)
+            await send({"type": "http.response.body", "body": raw_body, "more_body": False})
             return
 
         if method != "POST" or path not in ("/v1/chat/completions", "/v1/completions"):
@@ -441,11 +481,10 @@ class SteeringMiddleware:
         async def _send_with_headers(message: dict[str, Any]) -> None:
             if lora_uid and message.get("type") == "http.response.start":
                 headers = list(message.get("headers", []))
-                headers.append((b"x-steering-supported", b"1"))
                 headers.append((b"x-steering-lora", lora_uid.encode("ascii")))
                 if cache_status:
                     headers.append((b"x-steering-cache", cache_status.encode("ascii")))
-                headers.append((b"access-control-expose-headers", b"x-steering-supported, x-steering-lora, x-steering-cache"))
+                headers.append((b"access-control-expose-headers", b"x-steering-lora, x-steering-cache"))
                 message = {**message, "headers": headers}
             await send(message)
 

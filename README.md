@@ -78,7 +78,7 @@ All steering parameters are stripped from the JSON body before forwarding to vLL
 | `steering_negative_weight` | `float` | `2.0` | Subtraction strength when `steering_negative` is set |
 
 ### Response Headers
-- `GET /v1/models` includes `X-Steering-Supported: 1` so clients can auto-detect plugin support without any non-standard endpoints.
+- `GET /v1/models` annotates each model entry with `supported_parameters` (`steering`, `steering_alpha`, `steering_baseline`, `steering_negative`, `steering_negative_weight`) and `capabilities: {"steering": true}` so clients can auto-detect plugin support from the standard OpenAI `/v1/models` JSON.
 - Steered `/v1/chat/completions` & `/v1/completions` responses include:
   - `X-Steering-Lora: s-<hash>` — deterministic cache ID of the applied LoRA
   - `X-Steering-Cache: hit | miss` — whether the LoRA was served from disk/GPU cache or compiled inline
@@ -93,7 +93,7 @@ OpenAI Client (/v1/chat/completions with inline `steering` JSON param)
         ▼
 vLLM OpenAI Server (:8000)
   ├── SteeringMiddleware (vllm_steering_middleware.py)
-  │     ├── Advertises X-Steering-Supported: 1 on GET /v1/models
+  │     ├── Advertises steering in /v1/models JSON (supported_parameters + capabilities)
   │     ├── Strips steering params before vLLM validates the request
   │     ├── Hashes (base_model, baseline, alpha, concept, negative) -> s-<sha256[:12]>
   │     ├── Cache hit: LRU-loads into vLLM (~0ms hot / ~80ms from disk)
